@@ -1,0 +1,126 @@
+.gap-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+  margin: 1.5rem 0 1rem;
+}
+.gap-controls label {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.85em;
+  color: var(--muted);
+}
+.gap-controls select {
+  font: inherit;
+  font-size: 1rem;
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--fg);
+}
+.gap-note {
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.gap-error {
+  border-left: 3px solid var(--accent);
+  padding-left: 0.75rem;
+}
+.gap-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+}
+ol.gaps {
+  list-style: none;
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+}
+.gaps > li {
+  border-top: 1px solid var(--line);
+}
+.gaps summary {
+  display: flex;
+  gap: 1rem;
+  padding: 0.75rem 0;
+  cursor: pointer;
+  list-style: none;
+}
+.gaps summary::-webkit-details-marker {
+  display: none;
+}
+.gap-score {
+  flex: 0 0 2.5rem;
+  font-size: 1.6rem;
+  line-height: 1.2;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.gap-change {
+  margin-left: 0.6rem;
+  font-size: 0.8em;
+  color: var(--accent);
+}
+.gap-why {
+  display: block;
+  font-size: 0.85em;
+  color: var(--muted);
+}
+.gaps details[open] {
+  padding-bottom: 1rem;
+}
+.gaps details > :not(summary) {
+  margin-left: 3.5rem;
+}
+.gaps h3 {
+  font-size: 0.9em;
+  margin: 0.75rem 0 0.4rem;
+}
+.gap-themes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  list-style: none;
+  padding: 0;
+  font-size: 0.85em;
+}
+.gap-themes li {
+  padding: 0.1rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--card);
+}
+.gaps blockquote {
+  margin-block: 0.75rem;
+  margin-right: 0;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--line);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+.gaps cite {
+  display: block;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.gap-apps {
+  list-style: none;
+  padding: 0;
+  font-size: 0.9em;
+}
+.gap-apps li span {
+  color: var(--muted);
+  margin-left: 0.5rem;
+}
+.gap-apps .gap-other {
+  opacity: 0.6;
+}
+@media (max-width: 30rem) {
+  .gaps details > :not(summary) {
+    margin-left: 0;
+  }
+}
