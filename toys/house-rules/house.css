@@ -1,0 +1,187 @@
+.hr h2 {
+  font-size: 1rem;
+  font-weight: normal;
+  color: var(--muted);
+  margin: 0 0 0.5rem;
+}
+.hr button,
+.hr select,
+.hr input:not([type="checkbox"]) {
+  font: inherit;
+  font-size: 0.95rem;
+  color: var(--fg);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.3rem 0.55rem;
+}
+.hr button {
+  cursor: pointer;
+}
+.hr button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.hr button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.hr-banner {
+  background: var(--card);
+  border-left: 3px solid var(--accent);
+  padding: 0.5rem 0.75rem;
+}
+.hr-tabs {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 1rem 0;
+}
+.hr-setname {
+  margin-left: auto;
+  color: var(--muted);
+  font-style: italic;
+}
+.hr-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.9rem 1rem;
+  margin: 0 0 1rem;
+}
+.hr-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  margin: 0.5rem 0;
+}
+.hr-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.hr-term {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+.hr .hr-x {
+  border: none;
+  background: none;
+  color: var(--muted);
+  padding: 0 0.3rem;
+}
+.hr .hr-roll {
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.6rem;
+  font-size: 1.1rem;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+}
+.hr-muted {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.hr-warn {
+  color: #b33;
+}
+.hr-result {
+  text-align: center;
+}
+.hr-critical {
+  border-color: #c9a227;
+  box-shadow: 0 0 0 2px #c9a22755;
+}
+.hr-fumble {
+  border-color: #b33;
+}
+.hr-dice {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.4rem;
+}
+.hr .hr-die {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 3rem;
+  font-size: 1.4rem;
+  line-height: 1.1;
+}
+.hr .hr-die:disabled {
+  opacity: 1;
+}
+.hr-die small {
+  font-size: 0.65rem;
+  color: var(--muted);
+}
+.hr .hr-die.dropped {
+  opacity: 0.4;
+  text-decoration: line-through;
+}
+.hr .hr-die.fixed {
+  border-style: dashed;
+}
+.hr-mod {
+  font-size: 1.2rem;
+  color: var(--muted);
+}
+.hr-total {
+  font-size: 3rem;
+  margin: 0.25rem 0 0;
+}
+.hr-outcome {
+  font-size: 1.3rem;
+  margin: 0;
+  color: var(--accent);
+}
+.hr-note {
+  font-style: italic;
+}
+.hr-fired {
+  text-align: left;
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin: 0.75rem 0 0;
+  padding-left: 1.2rem;
+}
+.hr-rules {
+  padding-left: 1.4rem;
+}
+.hr-rules li {
+  margin: 0.4rem 0;
+}
+.hr-rules li.off label {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.hr-tag {
+  font-size: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 0.3rem;
+  margin-left: 0.4rem;
+  color: var(--muted);
+}
+.hr-preview {
+  font-style: italic;
+}
+.hr-log ol {
+  padding-left: 1.4rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.hr-credit {
+  margin-top: 2rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+fieldset.hr-kinds {
+  border: none;
+  padding: 0;
+  margin: 0;
+}
