@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { type Hero, type Rng, type RollRequest, reroll, roll } from "./engine";
-import { HOUSE_PRESETS, type RuleSet, srdRuleSet } from "./rules";
+import { type Rng, type RollRequest, reroll, roll, type Trackers, trackersAfter } from "./engine";
+import { HOUSE_PRESETS, STARTERS, srd } from "./starters";
+import type { Effect, GameSystem, Rule } from "./system";
 
 /** Hands out the given numbers in order, whatever the die. */
 function fixed(...values: number[]): Rng {
@@ -12,188 +13,179 @@ function fixed(...values: number[]): Rng {
   };
 }
 
-const hero: Hero = { exhaustion: 0, inspiration: false };
-const attack = (over: Partial<RollRequest> = {}): RollRequest => ({
-  kind: "attack",
-  modifier: 5,
-  lean: "normal",
-  target: 15,
-  dice: [],
-  afterCritical: false,
-  ...over,
-});
-
-function withPreset(label: string): RuleSet {
-  const set = srdRuleSet();
-  const p = HOUSE_PRESETS.find((x) => x.label === label);
-  if (!p) throw new Error(label);
-  set.rules.push({ ...p.rule, id: "house", enabled: true, source: "house" });
-  return set;
+function starter(id: string): GameSystem {
+  const s = STARTERS.find((x) => x.id === id);
+  if (!s) throw new Error(id);
+  return s.make();
 }
 
-describe("d20 rolls under the SRD core rules", () => {
-  const srd = srdRuleSet();
+function ask(system: GameSystem, rollId: string, over: Partial<RollRequest> = {}): RollRequest {
+  const type = system.rolls.find((r) => r.id === rollId);
+  if (!type) throw new Error(rollId);
+  return { type, modifier: 0, target: null, dice: type.dice, ...over };
+}
 
-  it("hits when the total meets the AC", () => {
-    const r = roll(attack(), srd, hero, fixed(10)).result;
-    expect(r.total).toBe(15);
-    expect(r.outcome).toBe("success");
+function throwIt(
+  system: GameSystem,
+  rollId: string,
+  dice: number[],
+  over: Partial<RollRequest> = {},
+  trackers: Trackers = {},
+) {
+  return roll(ask(system, rollId, over), system, trackers, fixed(...dice));
+}
+
+function withPreset(label: string): GameSystem {
+  const system = srd();
+  const p = HOUSE_PRESETS.find((x) => x.label === label);
+  if (!p) throw new Error(label);
+  system.rules.push(p.rule);
+  return system;
+}
+
+function withRule(system: GameSystem, when: Rule["when"], ...effects: Effect[]): GameSystem {
+  system.rules.push({ id: "test", rolls: [], when, effects, enabled: true });
+  return system;
+}
+
+describe("5e, written only as rules", () => {
+  const s = srd();
+  const text = (...args: Parameters<typeof throwIt>) => throwIt(...args).result.outcome?.text;
+
+  it("hits when the total meets the AC and misses below it", () => {
+    expect(text(s, "attack", [10], { modifier: 5, target: 15 })).toBe("Hit");
+    expect(text(s, "attack", [9], { modifier: 5, target: 15 })).toBe("Miss");
+    expect(text(s, "attack", [9])).toBeUndefined();
   });
 
-  it("misses when it falls short", () => {
-    expect(roll(attack(), srd, hero, fixed(9)).result.outcome).toBe("failure");
+  it("natural 20 and 1 decide attacks but not checks", () => {
+    expect(text(s, "attack", [20], { modifier: -5, target: 30 })).toBe("Critical Hit");
+    expect(text(s, "attack", [1], { modifier: 20, target: 10 })).toBe("Miss");
+    expect(text(s, "check", [20], { target: 25 })).toBe("Failure");
+    expect(text(s, "check", [1], { modifier: 20, target: 10 })).toBe("Success");
   });
 
-  it("a natural 20 is a critical hit whatever the AC", () => {
-    const r = roll(attack({ modifier: -5, target: 30 }), srd, hero, fixed(20)).result;
-    expect(r.outcome).toBe("critical");
+  it("advantage and disadvantage keep one d20, read naturals off it, and cancel out", () => {
+    expect(throwIt(s, "attack", [4, 17], {}, { adv: 1 }).result.total).toBe(17);
+    expect(throwIt(s, "attack", [4, 17], {}, { dis: 1 }).result.total).toBe(4);
+    expect(text(s, "attack", [20, 3], { target: 10 }, { dis: 1 })).toBe("Miss");
+    expect(throwIt(s, "attack", [12], {}, { adv: 1, dis: 1 }).result.dice).toHaveLength(1);
   });
 
-  it("a natural 1 misses whatever the bonus", () => {
-    const r = roll(attack({ modifier: 20, target: 10 }), srd, hero, fixed(1)).result;
-    expect(r.outcome).toBe("failure");
+  it("exhaustion takes 2 per level off d20 rolls, not damage", () => {
+    expect(throwIt(s, "save", [10], { modifier: 5 }, { exhaustion: 3 }).result.total).toBe(9);
+    expect(throwIt(s, "damage", [5], {}, { exhaustion: 3 }).result.total).toBe(5);
   });
 
-  it("a natural 20 on an ability check is just a high roll", () => {
-    const r = roll(attack({ kind: "check", modifier: 0, target: 25 }), srd, hero, fixed(20));
-    expect(r.result.outcome).toBe("failure");
+  it("death saves need 10, with special results on 20 and 1", () => {
+    expect(text(s, "death", [10])).toBe("Success");
+    expect(text(s, "death", [9])).toBe("Failure");
+    expect(text(s, "death", [20])).toBe("Regain 1 Hit Point");
+    expect(text(s, "death", [1])).toBe("Two failures");
   });
 
-  it("advantage keeps the higher d20 and disadvantage the lower", () => {
-    const adv = roll(attack({ lean: "advantage" }), srd, hero, fixed(4, 17)).result;
-    expect(adv.natural).toBe(17);
-    expect(adv.dice.map((d) => d.dropped)).toEqual([true, false]);
-    const dis = roll(attack({ lean: "disadvantage" }), srd, hero, fixed(4, 17)).result;
-    expect(dis.natural).toBe(4);
+  it("a crit doubles the next damage dice, not the modifier, then clears", () => {
+    const hit = throwIt(s, "attack", [20]);
+    const crit = trackersAfter(hit, s, {});
+    expect(crit["crit"]).toBe(1);
+    const dmg = throwIt(s, "damage", [2, 6], { modifier: 3 }, crit);
+    expect(dmg.result.total).toBe(11);
+    expect(trackersAfter(dmg, s, crit)["crit"]).toBe(0);
   });
 
-  it("advantage and disadvantage cancel out", () => {
-    const set = withPreset("Exhaustion 3+: disadvantage on attacks");
-    const r = roll(attack({ lean: "advantage" }), set, { ...hero, exhaustion: 3 }, fixed(12));
-    expect(r.plan.lean).toBe("normal");
-    expect(r.result.dice).toHaveLength(1);
+  it("a later attack that isn't a crit clears an unused one", () => {
+    const miss = throwIt(s, "attack", [5], {}, { crit: 1 });
+    expect(trackersAfter(miss, s, { crit: 1 })["crit"]).toBe(0);
   });
 
-  it("exhaustion takes 2 per level off d20 rolls", () => {
-    const r = roll(attack(), srd, { ...hero, exhaustion: 3 }, fixed(10)).result;
-    expect(r.modifier).toBe(-1);
-    expect(r.total).toBe(9);
-    expect(r.fired).toContain("srd-exhaustion");
-  });
-
-  it("exhaustion leaves damage alone", () => {
-    const req = attack({ kind: "damage", modifier: 0, dice: [{ count: 1, sides: 8 }] });
-    expect(roll(req, srd, { ...hero, exhaustion: 4 }, fixed(5)).result.total).toBe(5);
-  });
-
-  it("death saves use the rule set's DC", () => {
-    const req = attack({ kind: "death", modifier: 0, target: null });
-    expect(roll(req, srd, hero, fixed(10)).result.outcome).toBe("success");
-    expect(roll(req, srd, hero, fixed(9)).result.outcome).toBe("failure");
-    expect(roll(req, srd, hero, fixed(20)).result.outcome).toBe("critical");
-    expect(roll(req, srd, hero, fixed(1)).result.outcome).toBe("fumble");
-  });
-
-  it("gives no outcome without a target", () => {
-    expect(roll(attack({ target: null }), srd, hero, fixed(12)).result.outcome).toBeNull();
-  });
-});
-
-describe("damage", () => {
-  const dmg = (afterCritical: boolean): RollRequest =>
-    attack({ kind: "damage", modifier: 3, dice: [{ count: 2, sides: 6 }], afterCritical });
-
-  it("adds the dice and the modifier", () => {
-    expect(roll(dmg(false), srdRuleSet(), hero, fixed(2, 5)).result.total).toBe(10);
-  });
-
-  it("rolls the dice twice on a critical hit, but not the modifier", () => {
-    const r = roll(dmg(true), srdRuleSet(), hero, fixed(2, 5, 1, 6)).result;
-    expect(r.dice).toHaveLength(4);
-    expect(r.total).toBe(17);
-  });
-
-  it("brutal crits max the extra set instead", () => {
-    const set = withPreset("Brutal crits: max one set of damage dice");
-    const r = roll(dmg(true), set, hero, fixed(2, 5)).result;
-    expect(r.dice.map((d) => d.value)).toEqual([2, 5, 6, 6]);
-    expect(r.total).toBe(22);
-  });
-});
-
-describe("house rules", () => {
-  it("crit range 19-20", () => {
-    const set = withPreset("Crits on 19 or 20");
-    expect(roll(attack(), set, hero, fixed(19)).result.outcome).toBe("critical");
-    expect(roll(attack(), srdRuleSet(), hero, fixed(19)).result.outcome).toBe("success");
-  });
-
-  it("a later rule wins", () => {
-    const set = withPreset("Natural 1 on an attack is a fumble");
-    expect(roll(attack(), set, hero, fixed(1)).result.outcome).toBe("fumble");
-  });
-
-  it("disabled rules do nothing", () => {
-    const set = srdRuleSet();
-    set.rules = set.rules.map((r) => ({ ...r, enabled: false }));
-    const r = roll(attack({ modifier: 20, target: 10 }), set, hero, fixed(1)).result;
-    expect(r.outcome).toBe("success");
-  });
-
-  it("notes show up when their rule fires", () => {
-    const set = srdRuleSet();
-    set.rules.push({
-      id: "slip",
-      kinds: ["attack"],
-      when: { on: "natural", cmp: "lte", value: 2 },
-      effect: { do: "note", text: "Your weapon slips!" },
-      enabled: true,
-      source: "house",
-    });
-    expect(roll(attack(), set, hero, fixed(2)).result.notes).toEqual(["Your weapon slips!"]);
-    expect(roll(attack(), set, hero, fixed(3)).result.notes).toEqual([]);
+  it("house rules override, and only the effect that counted is reported", () => {
+    expect(text(withPreset("Crits on 19 or 20"), "attack", [19])).toBe("Critical Hit");
+    const brutal = withPreset("Brutal crits: extra damage dice are maxed");
+    const r = throwIt(brutal, "damage", [3], {}, { crit: 1 }).result;
+    expect(r.total).toBe(11);
+    const repeats = r.applied.flatMap((a) => a.effects).filter((e) => e.do === "repeat");
+    expect(repeats).toEqual([{ do: "repeat", as: "max" }]);
   });
 });
 
-describe("Heroic Inspiration", () => {
-  it("rerolls one die, keeps the new number and reads the rules again", () => {
-    const srd = srdRuleSet();
-    const first = roll(attack(), srd, hero, fixed(1));
-    expect(first.result.outcome).toBe("failure");
-    const second = reroll(first, srd, 0, fixed(20));
-    expect(second.result.natural).toBe(20);
-    expect(second.result.outcome).toBe("critical");
-    expect(second.result.rerolled).toBe(true);
+describe("rerolls", () => {
+  const s = srd();
+
+  it("keeps the new number and reads the rules again, tracker changes included", () => {
+    const first = throwIt(s, "attack", [20], { target: 10 });
+    const second = reroll(first, s, 0, fixed(3));
+    expect(second.result.outcome?.text).toBe("Miss");
+    expect(trackersAfter(second, s, {})["crit"]).toBe(0);
   });
 
-  it("must keep the new roll even when it's worse", () => {
-    const srd = srdRuleSet();
-    const r = reroll(roll(attack(), srd, hero, fixed(15)), srd, 0, fixed(3));
-    expect(r.result.total).toBe(8);
+  it("can reroll the dropped die, and picks which to keep again", () => {
+    const first = throwIt(s, "check", [3, 8], {}, { adv: 1 });
+    expect(reroll(first, s, 0, fixed(18)).result.total).toBe(18);
   });
 
-  it("with advantage, picks the higher die again after the reroll", () => {
-    const srd = srdRuleSet();
-    const first = roll(attack({ lean: "advantage" }), srd, hero, fixed(3, 8));
-    const r = reroll(first, srd, 0, fixed(18)).result;
-    expect(r.natural).toBe(18);
-    expect(r.dice.map((d) => d.dropped)).toEqual([false, true]);
-  });
-
-  it("can't reroll a maxed die", () => {
-    const set = withPreset("Brutal crits: max one set of damage dice");
-    const req = attack({ kind: "damage", dice: [{ count: 1, sides: 8 }], afterCritical: true });
-    const first = roll(req, set, hero, fixed(4));
-    expect(reroll(first, set, 1, fixed(1))).toBe(first);
+  it("leaves a maxed die alone", () => {
+    const brutal = withPreset("Brutal crits: extra damage dice are maxed");
+    const first = throwIt(brutal, "damage", [4], {}, { crit: 1 });
+    expect(reroll(first, brutal, 1, fixed(1))).toBe(first);
   });
 });
 
-describe("reporting", () => {
-  it("names only the dice rule that counted", () => {
-    const set = srdRuleSet();
-    const p = HOUSE_PRESETS.find((x) => x.label.startsWith("Brutal"));
-    if (p) set.rules.push({ ...p.rule, id: "brutal", enabled: true, source: "house" });
-    const req = attack({ kind: "damage", dice: [{ count: 1, sides: 6 }], afterCritical: true });
-    expect(roll(req, set, hero, fixed(3)).result.fired).toEqual(["brutal"]);
+describe("games that work nothing like 5e", () => {
+  it("dice pool: counts successes and reads how many dice show a face", () => {
+    const s = starter("pool");
+    const r = throwIt(s, "test", [1, 1, 1, 5, 6, 2], { target: 2 }).result;
+    expect(r.total).toBe(2);
+    expect(r.outcome?.text).toBe("Success");
+    expect(r.notes).toHaveLength(1);
+    const great = throwIt(s, "test", [5, 5, 5, 5, 6, 2], { target: 2 }).result;
+    expect(great.outcome?.text).toBe("Outstanding success");
+  });
+
+  it("percentile: low is good", () => {
+    const s = starter("percentile");
+    const says = (n: number) => throwIt(s, "skill", [n], { target: 50 }).result.outcome?.text;
+    expect(says(50)).toBe("Success");
+    expect(says(51)).toBe("Failure");
+    expect(says(5)).toBe("Critical success");
+    expect(says(96)).toBe("Critical failure");
+  });
+
+  it("2d6: bands with no target, and a failure earns experience", () => {
+    const s = starter("bands");
+    expect(throwIt(s, "move", [5, 5]).result.outcome?.text).toBe("Full success");
+    expect(throwIt(s, "move", [3, 4]).result.outcome?.text).toBe("Success at a cost");
+    const fail = throwIt(s, "move", [1, 2], {}, { xp: 10 });
+    expect(trackersAfter(fail, s, { xp: 2 })["xp"]).toBe(3);
+    expect(trackersAfter(fail, s, { xp: 10 })["xp"]).toBe(10);
+  });
+});
+
+describe("the remaining building blocks", () => {
+  it("explodes dice, but not forever", () => {
+    const s = withRule(starter("bands"), [], { do: "explode", from: 6 });
+    expect(throwIt(s, "move", [6, 6, 2, 3]).result.total).toBe(17);
+    const endless = withRule(starter("bands"), [], { do: "explode", from: 1 });
+    expect(roll(ask(endless, "move"), endless, {}, () => 1).result.dice.length).toBeLessThan(60);
+  });
+
+  it("adds extra dice", () => {
+    const s = withRule(starter("bands"), [], { do: "extra", count: 1, sides: 4 });
+    expect(throwIt(s, "move", [3, 3, 4]).result.total).toBe(10);
+  });
+
+  it("spots matching dice and failing by a margin", () => {
+    const pair = withRule(starter("bands"), [{ on: "match", times: 2 }], { do: "note", text: "!" });
+    expect(throwIt(pair, "move", [4, 4]).result.notes).toEqual(["!"]);
+    expect(throwIt(pair, "move", [4, 5]).result.notes).toEqual([]);
+    const far = withRule(srd(), [{ on: "miss", by: 5 }], { do: "note", text: "!" });
+    expect(throwIt(far, "check", [5], { target: 10 }).result.notes).toEqual(["!"]);
+    expect(throwIt(far, "check", [6], { target: 10 }).result.notes).toEqual([]);
+  });
+
+  it("ignores rules that are switched off", () => {
+    const s = srd();
+    s.rules = s.rules.map((r) => ({ ...r, enabled: false }));
+    const r = throwIt(s, "attack", [1], { modifier: 20, target: 10 }, { exhaustion: 2 }).result;
+    expect(r.outcome?.text).toBe("Hit");
   });
 });

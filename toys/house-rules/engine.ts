@@ -1,14 +1,13 @@
 import {
+  appliesTo,
   type Cmp,
-  D20_KINDS,
+  type Condition,
+  type DiceTerm,
   type Effect,
-  isBefore,
-  type Outcome,
-  type RollKind,
-  type Rule,
-  type RuleSet,
-  type Trigger,
-} from "./rules";
+  type GameSystem,
+  type RollType,
+  type Tone,
+} from "./system";
 
 /** Returns a whole number from 1 to `sides`. */
 export type Rng = (sides: number) => number;
@@ -24,281 +23,229 @@ export const cryptoRng: Rng = (sides) => {
   }
 };
 
-export const DIE_SIDES = [4, 6, 8, 10, 12, 20, 100] as const;
-export type DieSides = (typeof DIE_SIDES)[number];
+/** Exploding dice stop here, so a rule like "explode on 1 or higher" still ends. */
+const MAX_EXPLOSIONS = 50;
 
-export interface DiceTerm {
-  count: number;
-  sides: DieSides;
-}
+/** Tracker values by id; a missing one is 0. */
+export type Trackers = Record<string, number>;
 
-export type Lean = "normal" | "advantage" | "disadvantage";
-
-/** What the player asks for. */
 export interface RollRequest {
-  kind: RollKind;
-  /** Flat bonus or penalty the player adds (ability, proficiency, ...). */
+  type: RollType;
   modifier: number;
-  lean: Lean;
-  /** AC or DC to beat, if known. Death saves use the rule set's DC instead. */
+  /** What the player entered; ignored unless the roll type asks the player for a target. */
   target: number | null;
-  /** Damage dice. Ignored for d20 rolls. */
   dice: DiceTerm[];
-  /** Damage only: the attack this follows was a critical hit. */
-  afterCritical: boolean;
-}
-
-/** The roller's own state at the table. */
-export interface Hero {
-  exhaustion: number;
-  inspiration: boolean;
 }
 
 export interface Die {
   sides: number;
   value: number;
-  /** Rolled but not counted (the lower d20 of advantage, say). */
+  /** Which throw it belongs to when the dice are rolled twice. */
+  set: number;
+  /** In the throw that wasn't kept. */
   dropped: boolean;
-  /** A maxed die from a "max dice" rule; nothing to reroll. */
+  /** Set to its highest face by a rule, so there is nothing to reroll. */
   fixed: boolean;
 }
 
+export interface Plan {
+  keep: "highest" | "lowest" | null;
+  modifier: number;
+  dice: { sides: number; fixed: boolean }[];
+  explodeFrom: number | null;
+}
+
+/** A rule that fired, with only the effects that counted in the end. */
+export interface Applied {
+  rule: string;
+  effects: Effect[];
+}
+
 export interface RollResult {
-  request: RollRequest;
   dice: Die[];
-  /** The kept d20, for d20 rolls. */
-  natural: number | null;
   modifier: number;
   total: number;
   target: number | null;
-  outcome: Outcome | null;
+  outcome: { text: string; tone: Tone } | null;
   notes: string[];
-  /** Ids of the rules that fired, in order. */
-  fired: string[];
-  rerolled: boolean;
+  applied: Applied[];
 }
 
-/** What the "before" rules decided: which dice to throw and what to add. */
-export interface Plan {
-  lean: Lean;
-  modifier: number;
-  /** Damage dice, each entry one die's sides; `fixed` entries are already at their max. */
-  dice: { sides: number; fixed: boolean }[];
-  notes: string[];
-  fired: string[];
+export interface Roll {
+  request: RollRequest;
+  /** Trackers as they were when the dice were thrown; conditions read these. */
+  before: Trackers;
+  plan: Plan;
+  result: RollResult;
+  rerolled: boolean;
 }
 
 function compare(a: number, cmp: Cmp, b: number): boolean {
   if (cmp === "eq") return a === b;
-  if (cmp === "gte") return a >= b;
-  return a <= b;
+  return cmp === "gte" ? a >= b : a <= b;
 }
 
-function applies(rule: Rule, kind: RollKind): boolean {
-  return rule.enabled && rule.kinds.includes(kind);
+function trackersHold(when: Condition[], t: Trackers): boolean {
+  return when.every((c) => c.on !== "tracker" || compare(t[c.tracker] ?? 0, c.cmp, c.value));
 }
 
-function beforeMatches(t: Trigger, req: RollRequest, hero: Hero): boolean {
-  switch (t.on) {
-    case "always":
-      return true;
-    case "exhaustion":
-      return compare(hero.exhaustion, t.cmp, t.value);
-    case "critical-hit":
-      return req.kind === "damage" && req.afterCritical;
-    default:
-      return false;
-  }
-}
-
-function combineLean(adv: boolean, dis: boolean): Lean {
-  // Advantage and disadvantage cancel out, however many of each there are.
-  if (adv && dis) return "normal";
-  if (adv) return "advantage";
-  if (dis) return "disadvantage";
-  return "normal";
-}
-
-export function plan(req: RollRequest, set: RuleSet, hero: Hero): Plan {
-  let adv = req.lean === "advantage";
-  let dis = req.lean === "disadvantage";
+export function plan(req: RollRequest, system: GameSystem, trackers: Trackers): Plan {
   let modifier = req.modifier;
-  let diceMode: "normal" | "double" | "max" = "normal";
-  // Only the last dice rule counts, so only it is reported.
-  let diceRule: string | null = null;
-  const notes: string[] = [];
-  const fired: string[] = [];
+  let high = false;
+  let low = false;
+  let repeat: "rolled" | "max" | null = null;
+  let explodeFrom: number | null = null;
+  const extra: Plan["dice"] = [];
 
-  for (const rule of set.rules) {
-    if (!applies(rule, req.kind) || !isBefore(rule.when)) continue;
-    if (!beforeMatches(rule.when, req, hero)) continue;
-    const e: Effect = rule.effect;
-    switch (e.do) {
-      case "modifier":
-        modifier += e.perExhaustion ? e.amount * hero.exhaustion : e.amount;
-        break;
-      case "advantage":
-        adv = true;
-        break;
-      case "disadvantage":
-        dis = true;
-        break;
-      case "double-dice":
-      case "max-dice":
-        diceMode = e.do === "double-dice" ? "double" : "max";
-        diceRule = rule.id;
-        continue;
-      case "note":
-        notes.push(e.text);
-        break;
-      case "outcome":
-        continue;
+  for (const rule of system.rules) {
+    if (!appliesTo(rule, req.type.id)) continue;
+    if (!rule.when.every((c) => c.on === "tracker") || !trackersHold(rule.when, trackers)) continue;
+    for (const e of rule.effects) {
+      if (e.do === "add") modifier += e.amount * (e.per === null ? 1 : (trackers[e.per] ?? 0));
+      else if (e.do === "twice" && e.keep === "highest") high = true;
+      else if (e.do === "twice") low = true;
+      else if (e.do === "repeat") repeat = e.as;
+      else if (e.do === "explode") explodeFrom = e.from;
+      else if (e.do === "extra") {
+        for (let i = 0; i < e.count; i++) extra.push({ sides: e.sides, fixed: false });
+      }
     }
-    fired.push(rule.id);
   }
 
-  if (diceRule) fired.push(diceRule);
-  const dice: Plan["dice"] = [];
-  if (req.kind === "damage") {
-    for (const term of req.dice) {
-      for (let i = 0; i < term.count; i++) dice.push({ sides: term.sides, fixed: false });
-    }
-    if (diceMode !== "normal") {
-      // A critical hit rolls the damage dice twice; "max" makes the extra set its highest.
-      const extra = dice.map((d) => ({ sides: d.sides, fixed: diceMode === "max" }));
-      dice.push(...extra);
-    }
-  }
-  const isD20 = D20_KINDS.includes(req.kind);
-  return { lean: isD20 ? combineLean(adv, dis) : "normal", modifier, dice, notes, fired };
+  const base = req.dice.flatMap((t) =>
+    Array.from({ length: t.count }, () => ({ sides: t.sides as number, fixed: false })),
+  );
+  const again = repeat ? base.map((d) => ({ ...d, fixed: repeat === "max" })) : [];
+  return {
+    // "Keep highest" and "keep lowest" cancel out, and neither stacks.
+    keep: high === low ? null : high ? "highest" : "lowest",
+    modifier,
+    dice: [...base, ...again, ...extra],
+    explodeFrom,
+  };
 }
 
-/** Throws the dice a plan asks for. */
-export function throwDice(p: Plan, req: RollRequest, rng: Rng): Die[] {
-  if (req.kind === "damage") {
-    return p.dice.map((d) => ({
-      sides: d.sides,
-      value: d.fixed ? d.sides : rng(d.sides),
-      dropped: false,
-      fixed: d.fixed,
-    }));
+export function throwDice(p: Plan, rng: Rng): Die[] {
+  const out: Die[] = [];
+  let explosions = 0;
+  for (let set = 0; set < (p.keep ? 2 : 1); set++) {
+    for (const d of p.dice) {
+      let value = d.fixed ? d.sides : rng(d.sides);
+      out.push({ sides: d.sides, value, set, dropped: false, fixed: d.fixed });
+      while (!d.fixed && p.explodeFrom !== null && value >= p.explodeFrom) {
+        if (explosions++ >= MAX_EXPLOSIONS) break;
+        value = rng(d.sides);
+        out.push({ sides: d.sides, value, set, dropped: false, fixed: false });
+      }
+    }
   }
-  const n = p.lean === "normal" ? 1 : 2;
-  return Array.from({ length: n }, () => ({
-    sides: 20,
-    value: rng(20),
-    dropped: false,
-    fixed: false,
-  }));
+  return out;
+}
+
+function read(type: RollType, dice: Die[]): number {
+  return type.read === "count"
+    ? dice.filter((d) => d.value >= type.countFrom).length
+    : dice.reduce((sum, d) => sum + d.value, 0);
 }
 
 /** Reads thrown dice against the rules. Pure, so a reroll can run it again. */
 export function settle(
   req: RollRequest,
-  set: RuleSet,
+  system: GameSystem,
+  trackers: Trackers,
   p: Plan,
   thrown: Die[],
-  rerolled = false,
 ): RollResult {
-  const dice = thrown.map((d) => ({ ...d, dropped: false }));
-  const notes = [...p.notes];
-  const fired = [...p.fired];
+  const { type } = req;
+  const sets = [0, 1].map((n) =>
+    read(
+      type,
+      thrown.filter((d) => d.set === n),
+    ),
+  );
+  const [a = 0, b = 0] = sets;
+  const kept = (p.keep === "highest" && b > a) || (p.keep === "lowest" && b < a) ? 1 : 0;
+  const dice = thrown.map((d) => ({ ...d, dropped: d.set !== kept }));
+  const live = dice.filter((d) => !d.dropped);
+  const total = Math.max(0, read(type, live) + p.modifier);
 
-  if (req.kind === "damage") {
-    const sum = dice.reduce((s, d) => s + d.value, 0);
-    return {
-      request: req,
-      dice,
-      natural: null,
-      modifier: p.modifier,
-      total: Math.max(0, sum + p.modifier),
-      target: null,
-      outcome: null,
-      notes,
-      fired,
-      rerolled,
-    };
-  }
+  const target =
+    type.target.from === "none"
+      ? null
+      : type.target.from === "fixed"
+        ? type.target.value
+        : req.target;
+  // How far past the target the roll went, in the direction that counts as passing.
+  const margin = target === null ? null : type.pass === "gte" ? total - target : target - total;
 
-  // Keep the higher d20 with advantage, the lower with disadvantage.
-  let keep = 0;
-  const [a, b] = dice;
-  if (a && b) {
-    const pickSecond = p.lean === "advantage" ? b.value > a.value : b.value < a.value;
-    keep = pickSecond ? 1 : 0;
-    const drop = dice[1 - keep];
-    if (drop) drop.dropped = true;
-  }
-  const natural = dice[keep]?.value ?? 0;
-  const total = natural + p.modifier;
-  const target = req.kind === "death" ? set.deathSaveDc : req.target;
-
-  let outcome: Outcome | null = null;
-  if (target !== null) outcome = total >= target ? "success" : "failure";
-
-  for (const rule of set.rules) {
-    if (!applies(rule, req.kind) || isBefore(rule.when)) continue;
-    const t = rule.when;
-    let hit = false;
-    if (t.on === "natural") hit = compare(natural, t.cmp, t.value);
-    else if (t.on === "meets-target") hit = target !== null && total >= target;
-    else if (t.on === "misses-target") hit = target !== null && total < target;
-    if (!hit) continue;
-    if (rule.effect.do === "outcome") outcome = rule.effect.outcome;
-    else if (rule.effect.do === "note") notes.push(rule.effect.text);
-    else continue;
-    fired.push(rule.id);
-  }
-
-  return {
-    request: req,
-    dice,
-    natural,
-    modifier: p.modifier,
-    total,
-    target,
-    outcome,
-    notes,
-    fired,
-    rerolled,
+  const holds = (c: Condition): boolean => {
+    switch (c.on) {
+      case "tracker":
+        return compare(trackers[c.tracker] ?? 0, c.cmp, c.value);
+      case "faces":
+        return live.filter((d) => compare(d.value, c.cmp, c.value)).length >= c.times;
+      case "match":
+        return live.some((d) => live.filter((x) => x.value === d.value).length >= c.times);
+      case "total":
+        return compare(total, c.cmp, c.value);
+      case "pass":
+        return margin !== null && margin >= c.by;
+      case "miss":
+        return margin !== null && margin < 0 && -margin >= c.by;
+    }
   };
+
+  let applied: Applied[] = system.rules
+    .filter((r) => appliesTo(r, type.id) && r.when.every(holds))
+    .map((r) => ({ rule: r.id, effects: r.effects }));
+  // One result, one repeat and one explode rule count: the last to fire.
+  for (const kind of ["result", "repeat", "explode"] as const) {
+    const last = applied.flatMap((x) => x.effects).findLast((e) => e.do === kind);
+    applied = applied.map((x) => ({
+      ...x,
+      effects: x.effects.filter((e) => e.do !== kind || e === last),
+    }));
+  }
+  applied = applied.filter((x) => x.effects.length > 0);
+
+  const fired = applied.flatMap((x) => x.effects);
+  const result = fired.find((e) => e.do === "result");
+  let outcome: RollResult["outcome"] = null;
+  if (result) outcome = { text: result.text, tone: result.tone };
+  else if (margin !== null) {
+    outcome =
+      margin >= 0 ? { text: type.passText, tone: "good" } : { text: type.failText, tone: "bad" };
+  }
+  const notes = fired.flatMap((e) => (e.do === "note" ? [e.text] : []));
+  return { dice, modifier: p.modifier, total, target, outcome, notes, applied };
 }
 
-export interface Roll {
-  plan: Plan;
-  result: RollResult;
+export function roll(req: RollRequest, system: GameSystem, trackers: Trackers, rng: Rng): Roll {
+  const p = plan(req, system, trackers);
+  const result = settle(req, system, trackers, p, throwDice(p, rng));
+  return { request: req, before: trackers, plan: p, result, rerolled: false };
 }
 
-export function roll(req: RollRequest, set: RuleSet, hero: Hero, rng: Rng): Roll {
-  const p = plan(req, set, hero);
-  return { plan: p, result: settle(req, set, p, throwDice(p, req, rng)) };
-}
-
-/** Heroic Inspiration: reroll one die and keep the new number, then read the rules again. */
-export function reroll(r: Roll, set: RuleSet, index: number, rng: Rng): Roll {
+/** Rerolls one die, keeps the new number, and reads the rules again. */
+export function reroll(r: Roll, system: GameSystem, index: number, rng: Rng): Roll {
   const die = r.result.dice[index];
   if (!die || die.fixed) return r;
   const dice = r.result.dice.map((d, i) => (i === index ? { ...d, value: rng(d.sides) } : d));
-  return { plan: r.plan, result: settle(r.result.request, set, r.plan, dice, true) };
+  return {
+    ...r,
+    result: settle(r.request, system, r.before, r.plan, dice),
+    rerolled: true,
+  };
 }
 
-/** How an outcome reads for a kind of roll. */
-export function outcomeLabel(kind: RollKind, o: Outcome): string {
-  if (kind === "attack") {
-    return { critical: "Critical hit", success: "Hit", failure: "Miss", fumble: "Fumble" }[o];
+/** The trackers once a roll's changes are applied to `from`. */
+export function trackersAfter(r: Roll, system: GameSystem, from: Trackers): Trackers {
+  const next = { ...from };
+  for (const e of r.result.applied.flatMap((x) => x.effects)) {
+    if (e.do !== "tracker") continue;
+    const max = system.trackers.find((t) => t.id === e.tracker)?.max ?? 0;
+    const value = e.op === "set" ? e.amount : (next[e.tracker] ?? 0) + e.amount;
+    next[e.tracker] = Math.min(max, Math.max(0, value));
   }
-  if (kind === "death") {
-    return {
-      critical: "Regain 1 hit point",
-      success: "Success",
-      failure: "Failure",
-      fumble: "Two failures",
-    }[o];
-  }
-  return {
-    critical: "Critical success",
-    success: "Success",
-    failure: "Failure",
-    fumble: "Critical failure",
-  }[o];
+  return next;
 }

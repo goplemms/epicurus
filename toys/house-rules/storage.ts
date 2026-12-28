@@ -1,31 +1,21 @@
-import { type RuleSet, srdRuleSet } from "./rules";
-import { decodeRuleSet, encodeRuleSet } from "./share";
+import { fromJson, toJson } from "./share";
+import { srd } from "./starters";
+import type { GameSystem } from "./system";
 
-const KEY = "epicurus.house-rules.v1";
+const KEY = "epicurus.house-rules.v2";
 
-export function loadSaved(): RuleSet {
+export function loadSaved(): GameSystem {
   try {
-    const code = localStorage.getItem(KEY);
-    return (code && decodeRuleSet(code)) || srdRuleSet();
+    return fromJson(localStorage.getItem(KEY) ?? "") ?? srd();
   } catch {
-    return srdRuleSet();
+    return srd();
   }
 }
 
-export function save(set: RuleSet): void {
+export function save(system: GameSystem): void {
   try {
-    localStorage.setItem(KEY, encodeRuleSet(set));
+    localStorage.setItem(KEY, toJson(system));
   } catch {
     // Private mode or full storage: the rules still work for this visit.
   }
-}
-
-/** The rule set in the page's #hash, if any. */
-export function fromHash(hash: string): RuleSet | null {
-  const code = hash.replace(/^#/, "").replace(/^rules=/, "");
-  return code ? decodeRuleSet(code) : null;
-}
-
-export function shareUrl(set: RuleSet, base: string): string {
-  return `${base.split("#")[0]}#rules=${encodeRuleSet(set)}`;
 }

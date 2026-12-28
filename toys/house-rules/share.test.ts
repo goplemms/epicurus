@@ -1,52 +1,64 @@
 import { describe, expect, it } from "vitest";
-import { srdRuleSet } from "./rules";
-import { decodeRuleSet, encodeRuleSet, parseRuleSet } from "./share";
-import { fromHash, shareUrl } from "./storage";
+import { codeInHash, decodeSystem, encodeSystem, fromJson, parseSystem, shareUrl } from "./share";
+import { STARTERS, srd } from "./starters";
 
 describe("share links", () => {
-  it("round-trips a rule set, names with accents included", () => {
-    const set = { ...srdRuleSet(), name: "Morgana’s table ⚔" };
-    expect(decodeRuleSet(encodeRuleSet(set))).toEqual(set);
+  it("round-trips every starter, accents and symbols included", async () => {
+    for (const { make } of STARTERS) {
+      const system = { ...make(), name: "Zoë’s table ⚔" };
+      const url = await shareUrl(system, "https://example.test/toys/house-rules/#old");
+      expect(url).toMatch(/^https:\/\/example\.test\/toys\/house-rules\/#rules=[\w-]+$/);
+      expect(await decodeSystem(codeInHash(new URL(url).hash) ?? "")).toEqual(system);
+    }
   });
 
-  it("is URL-safe", () => {
-    expect(encodeRuleSet(srdRuleSet())).toMatch(/^[A-Za-z0-9_-]+$/);
+  it("stays short enough to paste into a chat message", async () => {
+    expect((await encodeSystem(srd())).length).toBeLessThan(1500);
   });
 
-  it("reads a link's hash", () => {
-    const url = shareUrl(srdRuleSet(), "https://example.test/toys/house-rules/#old");
-    expect(url.startsWith("https://example.test/toys/house-rules/#rules=")).toBe(true);
-    expect(fromHash(url.slice(url.indexOf("#")))).toEqual(srdRuleSet());
+  it("rejects junk and links that unpack into something huge", async () => {
+    expect(await decodeSystem("not base64 !!")).toBeNull();
+    expect(await decodeSystem("AAAA")).toBeNull();
+    expect(
+      await decodeSystem(await encodeSystem({ ...srd(), name: "x".repeat(300_000) })),
+    ).toBeNull();
+    expect(fromJson("[1,2]")).toBeNull();
+    expect(parseSystem({ v: 99, rolls: [] })).toBeNull();
   });
 
-  it("rejects junk", () => {
-    expect(decodeRuleSet("not base64 !!")).toBeNull();
-    expect(decodeRuleSet(btoa("[1,2]"))).toBeNull();
-    expect(parseRuleSet({ v: 99, rules: [] })).toBeNull();
+  it("keeps a tracker and its rules when the name was left blank", () => {
+    const s = srd();
+    const trackers = s.trackers.map((t) => ({ ...t, name: "" }));
+    expect(parseSystem({ v: 2, ...s, trackers })?.rules).toHaveLength(s.rules.length);
   });
 
-  it("drops rules it can't trust and keeps the rest", () => {
-    const set = parseRuleSet({
-      v: 1,
-      name: "x",
+  it("drops rules it can't trust whole, and keeps the rest", () => {
+    const on20 = { on: "faces", cmp: "eq", value: 20, times: 1 };
+    const add = { do: "add", amount: 2, per: null };
+    const note = { do: "note", text: "ok" };
+    const rule = (id: string, over: object) => ({
+      id,
+      rolls: [],
+      when: [],
+      effects: [note],
+      ...over,
+    });
+    const system = parseSystem({
+      ...srd(),
+      v: 2,
       rules: [
-        {
-          kinds: ["attack"],
-          when: { on: "natural", cmp: "eq", value: 42 },
-          effect: { do: "advantage" },
-        },
-        {
-          kinds: ["attack"],
-          when: { on: "natural", cmp: "eq", value: 1 },
-          effect: { do: "advantage" },
-        },
-        { kinds: ["nope"], when: { on: "always" }, effect: { do: "advantage" } },
-        { kinds: ["attack"], when: { on: "eval" }, effect: { do: "advantage" } },
-        { kinds: ["save"], when: { on: "always" }, effect: { do: "modifier", amount: 2 } },
+        rule("good", {}),
+        rule("unknown-roll", { rolls: ["nope"] }),
+        rule("unknown-condition", { when: [{ on: "eval" }] }),
+        rule("unknown-tracker", {
+          when: [{ on: "tracker", tracker: "nope", cmp: "eq", value: 1 }],
+        }),
+        rule("too-late", { when: [on20], effects: [add] }),
+        rule("good", { effects: [add] }),
       ],
     });
-    expect(set?.rules).toHaveLength(1);
-    expect(set?.rules[0]?.effect).toEqual({ do: "modifier", amount: 2, perExhaustion: false });
-    expect(set?.rules[0]?.source).toBe("house");
+    expect(system?.rules).toEqual([
+      { id: "good", rolls: [], when: [], effects: [note], enabled: true },
+    ]);
   });
 });

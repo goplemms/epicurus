@@ -90,11 +90,11 @@
 .hr-result {
   text-align: center;
 }
-.hr-critical {
+.hr-great {
   border-color: #c9a227;
   box-shadow: 0 0 0 2px #c9a22755;
 }
-.hr-fumble {
+.hr-awful {
   border-color: #b33;
 }
 .hr-dice {
@@ -159,18 +159,10 @@
   color: var(--muted);
   text-decoration: line-through;
 }
-.hr-tag {
-  font-size: 0.7rem;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 0 0.3rem;
-  margin-left: 0.4rem;
-  color: var(--muted);
-}
 .hr-preview {
   font-style: italic;
 }
-.hr-log ol {
+.hr-log ul {
   padding-left: 1.4rem;
   color: var(--muted);
   font-size: 0.9rem;
@@ -184,4 +176,29 @@ fieldset.hr-kinds {
   border: none;
   padding: 0;
   margin: 0;
+}
+.hr-mixed {
+  border-color: var(--accent);
+}
+.hr .hr-die.counted {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.hr-item {
+  border-top: 1px solid var(--line);
+  padding: 0.5rem 0;
+}
+.hr-item summary {
+  cursor: pointer;
+}
+.hr-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.hr select,
+.hr input:not([type="checkbox"]) {
+  max-width: 100%;
 }

@@ -1,90 +1,72 @@
-import { outcomeLabel } from "./engine";
-import {
-  type Cmp,
-  D20_KINDS,
-  type Effect,
-  type Outcome,
-  type RollKind,
-  type Trigger,
-} from "./rules";
+import type { Cmp, Condition, Effect, GameSystem, Rule } from "./system";
 
-export const KIND_LABEL: Record<RollKind, string> = {
-  attack: "attack roll",
-  check: "ability check",
-  save: "saving throw",
-  death: "death saving throw",
-  damage: "damage roll",
-};
+/** Rules in plain words, using the names the DM gave things. */
 
-/** The "applies to" choices the builder offers, as one dropdown. */
-export const KIND_GROUPS: { id: string; label: string; kinds: RollKind[] }[] = [
-  { id: "d20", label: "any d20 roll", kinds: [...D20_KINDS] },
-  { id: "attack", label: "attack rolls", kinds: ["attack"] },
-  { id: "check", label: "ability checks", kinds: ["check"] },
-  { id: "save", label: "saving throws", kinds: ["save"] },
-  { id: "death", label: "death saving throws", kinds: ["death"] },
-  { id: "damage", label: "damage rolls", kinds: ["damage"] },
-];
+const cmpText = (cmp: Cmp, n: number) =>
+  cmp === "eq" ? `${n}` : `${n} or ${cmp === "gte" ? "higher" : "lower"}`;
 
-export function kindsLabel(kinds: RollKind[]): string {
-  const group = KIND_GROUPS.find(
-    (g) => g.kinds.length === kinds.length && g.kinds.every((k) => kinds.includes(k)),
-  );
-  return group ? group.label : kinds.map((k) => `${KIND_LABEL[k]}s`).join(", ");
+function trackerName(s: GameSystem, id: string): string {
+  return s.trackers.find((t) => t.id === id)?.name ?? "?";
 }
 
-const CMP_LABEL: Record<Cmp, string> = { eq: "", gte: " or higher", lte: " or lower" };
-
-export function triggerLabel(t: Trigger): string {
-  switch (t.on) {
-    case "always":
-      return "always";
-    case "exhaustion":
-      return t.cmp === "eq"
-        ? `at exhaustion level ${t.value}`
-        : `at exhaustion level ${t.value}${CMP_LABEL[t.cmp]}`;
-    case "critical-hit":
-      return "after a critical hit";
-    case "natural":
-      return `on a natural ${t.value}${CMP_LABEL[t.cmp]}`;
-    case "meets-target":
-      return "when the total meets the AC or DC";
-    case "misses-target":
-      return "when the total falls short of the AC or DC";
+export function conditionText(c: Condition, s: GameSystem): string {
+  switch (c.on) {
+    case "tracker": {
+      const name = trackerName(s, c.tracker);
+      const max = s.trackers.find((t) => t.id === c.tracker)?.max ?? 0;
+      if (max === 1 && c.value === 1 && c.cmp !== "lte") return `${name} is on`;
+      if (max === 1 && c.value === 0 && c.cmp !== "gte") return `${name} is off`;
+      return `${name} is ${cmpText(c.cmp, c.value)}`;
+    }
+    case "faces":
+      return c.times === 1
+        ? `a die shows ${cmpText(c.cmp, c.value)}`
+        : `at least ${c.times} dice show ${cmpText(c.cmp, c.value)}`;
+    case "match":
+      return `at least ${c.times} dice match`;
+    case "total":
+      return `the total is ${cmpText(c.cmp, c.value)}`;
+    case "pass":
+      return c.by === 0 ? "the roll passes" : `the roll passes by ${c.by} or more`;
+    case "miss":
+      return c.by <= 1 ? "the roll fails" : `the roll fails by ${c.by} or more`;
   }
 }
 
-export const OUTCOME_WORD: Record<Outcome, string> = {
-  critical: "critical success (a critical hit on attacks)",
-  success: "success (a hit on attacks)",
-  failure: "failure (a miss on attacks)",
-  fumble: "critical failure (a fumble)",
-};
-
-export function effectLabel(e: Effect, kinds: RollKind[] = []): string {
+export function effectText(e: Effect, s: GameSystem): string {
   switch (e.do) {
-    case "modifier": {
+    case "add": {
       const n = e.amount >= 0 ? `add ${e.amount}` : `subtract ${-e.amount}`;
-      return e.perExhaustion ? `${n} per exhaustion level` : n;
+      return e.per === null ? n : `${n} per level of ${trackerName(s, e.per)}`;
     }
-    case "advantage":
-      return "roll with advantage";
-    case "disadvantage":
-      return "roll with disadvantage";
-    case "double-dice":
-      return "roll the damage dice twice";
-    case "max-dice":
-      return "add the damage dice at their maximum instead of rolling them twice";
-    case "outcome":
-      return kinds.length === 1 && kinds[0]
-        ? outcomeLabel(kinds[0], e.outcome).toLowerCase()
-        : `count it as a ${OUTCOME_WORD[e.outcome]}`;
+    case "twice":
+      return `roll twice and keep the ${e.keep}`;
+    case "repeat":
+      return e.as === "max"
+        ? "add the same dice again at their highest"
+        : "roll the same dice again and add them";
+    case "extra":
+      return `roll ${e.count}d${e.sides} more`;
+    case "explode":
+      return `dice showing ${e.from} or higher roll again and add`;
+    case "result":
+      return `the result is “${e.text}”`;
     case "note":
       return `say “${e.text}”`;
+    case "tracker": {
+      const name = trackerName(s, e.tracker);
+      const max = s.trackers.find((t) => t.id === e.tracker)?.max ?? 0;
+      if (e.op === "set" && max === 1) return `turn ${name} ${e.amount > 0 ? "on" : "off"}`;
+      if (e.op === "set") return `set ${name} to ${e.amount}`;
+      return e.amount >= 0 ? `raise ${name} by ${e.amount}` : `lower ${name} by ${-e.amount}`;
+    }
   }
 }
 
-export function ruleSentence(kinds: RollKind[], when: Trigger, effect: Effect): string {
-  const s = `On ${kindsLabel(kinds)}, ${triggerLabel(when)}: ${effectLabel(effect, kinds)}.`;
-  return s.replace("On any d20 roll, always", "On every d20 roll");
+export function ruleText(r: Pick<Rule, "rolls" | "when" | "effects">, s: GameSystem): string {
+  const names = s.rolls.filter((x) => r.rolls.includes(x.id)).map((x) => x.name);
+  const on = r.rolls.length === 0 ? "every roll" : names.join(", ");
+  const when = r.when.map((c) => conditionText(c, s)).join(" and ");
+  const what = r.effects.map((e) => effectText(e, s)).join(", then ");
+  return `${on}${when ? `, when ${when}` : ""}: ${what}.`.replace(/^./, (c) => c.toUpperCase());
 }
