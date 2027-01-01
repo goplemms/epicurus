@@ -91,11 +91,18 @@ Set `ALLOWED_ORIGINS` on the API host to the site's URL so CORS allows it.
 
 Frontend on Cloudflare Pages, connected to this repo:
 
-- Framework preset: Vite (or None)
+- Framework preset: None
 - Build command: `pnpm build`
 - Build output directory: `dist`
+- Production branch: `main`
 
-Every push to `main` deploys; every branch gets a preview URL.
+Pages installs dependencies with pnpm on its own because of
+`pnpm-lock.yaml`. Node comes from `.node-version` and pnpm from
+`packageManager` in `package.json`, so bump those rather than setting
+version variables in the dashboard.
+
+Every push to `main` deploys to `<project>.pages.dev`; every branch and
+pull request gets a preview URL.
 
 An API deploys separately from its folder using its `Dockerfile`, to a
 host that sleeps when idle (Fly.io, Railway). Give it a volume at `/data`
