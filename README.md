@@ -28,7 +28,7 @@ A personal site for small toy apps: a break from the long-running projects.
 | Packages  | pnpm                                               |
 | API       | Python, FastAPI, uv, Ruff, pyright (strict), pytest |
 | Database  | SQLite (stdlib `sqlite3`)                          |
-| Hosting   | Cloudflare Pages (frontend), Fly.io or similar (APIs) |
+| Hosting   | Cloudflare Workers static assets (frontend), Fly.io or similar (APIs) |
 
 ## Layout
 
@@ -89,13 +89,27 @@ Set `ALLOWED_ORIGINS` on the API host to the site's URL so CORS allows it.
 
 ## Hosting
 
-Frontend on Cloudflare Pages, connected to this repo:
+The site runs on Cloudflare Workers as static assets (Cloudflare's
+dashboard now creates Workers, not Pages, for Git projects).
+`wrangler.jsonc` serves `dist/` and answers unknown paths with
+`404.html`. `public/_headers` still applies. The Worker is connected to
+this repo in the dashboard (Workers & Pages > Create application >
+Import a repository) with:
 
-- Framework preset: Vite (or None)
+- Project name: `epicurus` (must match `name` in `wrangler.jsonc`)
 - Build command: `pnpm build`
-- Build output directory: `dist`
+- Deploy command: `npx wrangler deploy`
+- Preview command: `npx wrangler preview`
+- Production branch: `main`
 
-Every push to `main` deploys; every branch gets a preview URL.
+The build installs dependencies with pnpm because of `pnpm-lock.yaml`.
+Node comes from `.node-version` and pnpm from `packageManager` in
+`package.json`, so bump those rather than setting version variables in
+the dashboard.
+
+Every push to `main` deploys to `epicurus.<account>.workers.dev`; other
+branches get preview URLs. To try the production setup locally:
+`pnpm build && pnpm exec wrangler dev`.
 
 An API deploys separately from its folder using its `Dockerfile`, to a
 host that sleeps when idle (Fly.io, Railway). Give it a volume at `/data`
