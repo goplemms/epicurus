@@ -1,0 +1,11 @@
+// Cloudflare Workers static assets: serves the Vite build in dist/.
+// `name` must match the Worker's name in the Cloudflare dashboard.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "epicurus",
+  "compatibility_date": "2026-12-31",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page"
+  }
+}
